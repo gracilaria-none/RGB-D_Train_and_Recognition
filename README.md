@@ -1,8 +1,10 @@
-# RGB-D 融合训练与识别
+# RGB-D v1 · 双路输入的多目标检测
 
-本分支 `rgbd_fusion` 提供训练程序、ONNX 导出和多目标识别。输入一对同步的 RGB 图和深度图，得到每个目标的类别、置信度和 RGB 原图上的边界框。使用自己的类别前，需要先用对应数据训练。
+本分支 `rgbd_fusion_v1` 提供训练程序、ONNX 导出和多目标识别。输入一对同步的 RGB 图和深度图，得到每个目标的类别、置信度和 RGB 原图上的边界框。使用自己的类别前，需要先用对应数据训练。
 
 [分支目录](https://github.com/gracilaria-none/RGB-D_Train_and_Recognition/tree/main) · [数据配置](configs/dataset.json) · [训练入口](train.py) · [识别入口](predict.py)
+
+v1 需要成对的 RGB 和深度图。深度可能失效或需要仅用 RGB 识别时，请选择 [v2](https://github.com/gracilaria-none/RGB-D_Train_and_Recognition/tree/rgbd_fusion_v2)。两个版本的 ONNX 模型需要配套各自的识别程序。
 
 ## 1. 安装
 
