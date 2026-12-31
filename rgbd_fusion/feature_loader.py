@@ -1,5 +1,6 @@
 """Generate dense targets from every object in each labeled frame."""
 import numpy as np
+import torch
 from torch.utils.data import Dataset
 
 from .dataset import read_boxes, read_pair
@@ -37,13 +38,29 @@ def make_targets(boxes, edges, classes):
     return heat, coords, boundary
 
 
+def degrade_depth(depth):
+    """Mix RGB-only frames and partial sensor failures into training batches."""
+    draw = torch.rand(()).item()
+    if depth is None or draw < 0.30:
+        return None
+    if draw < 0.50:
+        depth = depth.copy()
+        width = depth.shape[1]
+        span = max(1, int(width * (0.2 + 0.4 * torch.rand(()).item())))
+        start = torch.randint(width - span + 1, ()).item()
+        # A constant patch works for gray/pseudocolor too, where zero may be valid.
+        depth[:, start:start+span] = 0
+    return depth
+
+
 class FeatureLoader(Dataset):
-    def __init__(self, samples, classes, size, offset, box_format):
+    def __init__(self, samples, classes, size, offset, box_format, augment=False):
         self.samples = samples
         self.classes = classes
         self.size = size
         self.offset = offset
         self.box_format = box_format
+        self.augment = augment
 
     def __len__(self):
         return len(self.samples)
@@ -56,7 +73,9 @@ class FeatureLoader(Dataset):
         boxes[:, 1::2] *= self.size / width
         boxes[:, 2::2] *= self.size / height
         try:
-            color, edges = prepare(rgb, depth, self.size, self.offset)
-            return color, edges, *make_targets(boxes, edges, self.classes)
+            if self.augment:
+                depth = degrade_depth(depth)
+            color, edges, quality = prepare(rgb, depth, self.size, self.offset)
+            return color, edges, quality, *make_targets(boxes, edges, self.classes)
         except ValueError as exc:
             raise ValueError(f"{sample.annotation}: {exc}") from exc

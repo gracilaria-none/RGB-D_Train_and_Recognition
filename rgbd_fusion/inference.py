@@ -7,6 +7,7 @@ import onnxruntime as ort
 
 from .dataset import parse_offset
 from .features import prepare
+from .fusion import Fusion
 
 
 def decode(heat, boxes, names, width, height, threshold, iou):
@@ -43,17 +44,23 @@ class Predictor:
     def __init__(self, model):
         self.session = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
         meta = self.session.get_modelmeta().custom_metadata_map
-        if meta.get("preprocessing") != "rgbd_fusion_v1":
-            raise ValueError("需要本项目导出的 RGB-D ONNX 模型")
+        if meta.get("preprocessing") != "rgbd_fusion_v2":
+            raise ValueError("需要 v2 导出的 RGB-D ONNX 模型，v1 模型请使用原版识别程序")
+        self.fusion = Fusion.from_config(json.loads(meta["fusion"]))
         self.names = json.loads(meta["classes"])
         self.offset = parse_offset(json.loads(meta["depth_offset_px"]))
         self.size = self.session.get_inputs()[0].shape[-1]
 
-    def __call__(self, rgb, depth, threshold=0.3, iou=0.45):
+    def __call__(self, rgb, depth=None, threshold=0.3, iou=0.45, *, return_info=False):
         if not (0 <= threshold <= 1 and 0 <= iou <= 1):
             raise ValueError("置信度和 IoU 阈值必须在 [0, 1] 内")
-        if rgb.shape[:2] != depth.shape[:2]:
-            raise ValueError("RGB 与深度图尺寸不一致")
-        color, edge = prepare(rgb, depth, self.size, self.offset)
-        heat, boxes = self.session.run(["heat", "boxes"], {"rgb": color[None], "edges": edge[None]})
-        return decode(heat[0], boxes[0], self.names, rgb.shape[1], rgb.shape[0], threshold, iou)
+        color, edge, quality = prepare(rgb, depth, self.size, self.offset)
+        heat, boxes, weights = self.session.run(
+            ["heat", "boxes", "weights"],
+            {"rgb": color[None], "edges": edge[None], "quality": quality[None]})
+        results = decode(heat[0], boxes[0], self.names, rgb.shape[1], rgb.shape[0], threshold, iou)
+        if not return_info:
+            return results
+        info = dict(depth_quality=float(quality[0]), rgb_weight=float(weights[0, 0]),
+                    depth_weight=float(weights[0, 1]), rgb_only=bool(weights[0, 1] == 0))
+        return results, info

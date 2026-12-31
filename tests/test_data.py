@@ -26,7 +26,7 @@ class DataTests(unittest.TestCase):
         cv2.imwrite(str(self.root / "depth-pic/a.png"), np.ones((10, 20), np.uint16))
 
     def test_multibox(self):
-        names, samples, offset = load_dataset(self.config)
+        names, samples, offset, _ = load_dataset(self.config)
         self.assertEqual((names, offset), (["杯子", "球"], (0, 0)))
         self.assertEqual(read_pair(samples[0].rgb, samples[0].depth)[1].dtype, np.uint16)
         boxes = read_boxes(samples[0].annotation, 2, 20, 10)
@@ -42,6 +42,8 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "a.txt:1"):
                 read_boxes(self.path, 2, 20, 10)
         (self.root / "depth-pic/a.png").unlink()
+        self.assertIsNone(load_dataset(self.config)[1][0].depth)
+        (self.root / "rgb-pic/a.jpg").unlink()
         with self.assertRaises(FileNotFoundError):
             load_dataset(self.config)
 

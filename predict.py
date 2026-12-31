@@ -1,6 +1,7 @@
-"""Detect objects from a paired RGB and depth image using one ONNX model."""
+"""Detect objects from RGB and optional depth using one ONNX model."""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -36,15 +37,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--rgb", type=Path, required=True)
-    parser.add_argument("--depth", type=Path, required=True)
+    parser.add_argument("--depth", type=Path, help="可选，深度不可用时仅使用 RGB")
     parser.add_argument("--threshold", type=float, default=0.3)
     parser.add_argument("--iou", type=float, default=0.45)
     parser.add_argument("--font", type=Path)
     parser.add_argument("--output", type=Path, default=Path("runs/predict"))
     args = parser.parse_args()
     rgb, depth = read_pair(args.rgb, args.depth)
-    results = Predictor(args.model)(rgb, depth, args.threshold, args.iou)
+    results, info = Predictor(args.model)(rgb, depth, args.threshold, args.iou, return_info=True)
     args.output.mkdir(exist_ok=True, parents=True)
+    (args.output / "fusion.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    print(f"深度质量 {info['depth_quality']:.3f} | RGB {info['rgb_weight']:.1%} | "
+          f"Depth {info['depth_weight']:.1%}", file=sys.stderr)
     text = json.dumps(results, ensure_ascii=False, indent=2)
     (args.output / "detections.json").write_text(text + "\n", encoding="utf-8")
     annotate(rgb, results, args.font).save(args.output / "detections.png")

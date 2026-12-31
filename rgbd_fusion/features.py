@@ -26,7 +26,7 @@ def align_depth(depth, offset):
     return moved, support >= 0.999
 
 
-def depth_edges(depth, offset):
+def measure_depth(depth, offset):
     aligned, valid = align_depth(depth, offset)
     # Maximum channel difference preserves transitions between equal-luminance hues.
     jump = np.zeros(valid.shape, np.float32)
@@ -40,16 +40,35 @@ def depth_edges(depth, offset):
         diff *= valid[a] & valid[b]
         np.maximum(jump[a], diff, out=jump[a])
         np.maximum(jump[b], diff, out=jump[b])
-    # Robust noise floor, with a minimum jump of 20 mm or 12 color levels.
+    # Score both missing measurements and unusually dense discontinuities.
+    # Measure clutter before adaptive thresholding: noise can raise its own threshold.
     floor = 20 if depth.dtype == np.uint16 else 12
-    threshold = max(floor, 4 * float(np.median(jump[valid]))) if valid.any() else floor
-    return (jump >= threshold).astype(np.float32)
+    coverage = float(valid.mean())
+    if coverage < 0.10:
+        return np.zeros_like(jump), 0.0
+    observed = jump[valid]
+    clutter = float(np.mean(observed >= floor))
+    threshold = max(floor, 4 * float(np.median(observed)))
+    edges = (jump >= threshold).astype(np.float32)
+    if not edges.any() or clutter >= 0.45:
+        return np.zeros_like(jump), 0.0
+    quality = coverage * min(1.0, (0.45 - clutter) / 0.35)
+    return edges, quality
+
+
+def depth_edges(depth, offset):
+    return measure_depth(depth, offset)[0]
 
 
 def prepare(rgb, depth, size, offset):
-    """Resize to a fixed square. Boxes are scaled independently on both axes."""
-    edges = depth_edges(depth, offset)
-    # Keep thin contours when reducing high-resolution frames.
-    edge = cv2.resize(edges, (size, size), interpolation=cv2.INTER_AREA)
+    """Return RGB, contour and a scalar quality input for each frame."""
     color = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_LINEAR)
-    return np.ascontiguousarray(color.transpose(2, 0, 1), np.float32) / 255, (edge[None] > 0).astype(np.float32)
+    color = np.ascontiguousarray(color.transpose(2, 0, 1), np.float32) / 255
+    edge = np.zeros((1, size, size), np.float32)
+    quality = 0.0
+    if (isinstance(depth, np.ndarray) and depth.shape[:2] == rgb.shape[:2]
+            and (depth.ndim == 2 or (depth.ndim == 3 and depth.shape[2] == 3))
+            and depth.dtype in (np.uint8, np.uint16)):
+        edges, quality = measure_depth(depth, offset)
+        edge[0] = cv2.resize(edges, (size, size), interpolation=cv2.INTER_AREA) > 0
+    return color, edge, np.array([quality], np.float32)

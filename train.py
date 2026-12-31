@@ -1,6 +1,7 @@
 """Train the detector and export the final epoch as a self-describing ONNX model."""
 import argparse
 import csv
+from dataclasses import asdict
 from pathlib import Path
 
 import cv2
@@ -34,28 +35,33 @@ def train(args):
     torch.manual_seed(args.seed)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     cv2.setNumThreads(1)
-    names, samples, offset = load_dataset(args.config)
-    data = FeatureLoader(samples, len(names), args.size, offset, args.box_format)
+    names, samples, offset, fusion = load_dataset(args.config)
+    data = FeatureLoader(samples, len(names), args.size, offset, args.box_format, augment=True)
     loader = DataLoader(data, batch_size=args.batch, shuffle=True, num_workers=args.workers)
     device = torch.device(args.device)
-    model = Detector(len(names)).to(device)
+    model = Detector(len(names), fusion).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs, eta_min=args.lr * 0.05)
     output = args.output
     output.mkdir(parents=True, exist_ok=True)
     print(f"{device} | {len(data)} 张 | {len(names)} 类 | 实测偏差 {offset} px | 输出 {output}")
+    missing = sum(sample.depth is None for sample in samples)
+    print(f"基础权重 {fusion} | 缺少深度文件 {missing}/{len(data)} 张")
     history = []
     with (output / "loss.csv").open("w", encoding="utf-8", newline="") as log:
         for epoch in range(1, args.epochs+1):
             model.train()
             sums = {}
             objects = 0
+            depth_sum = 0.0
             progress = tqdm(loader, desc=f"Epoch {epoch}/{args.epochs}", unit="batch")
             for batch in progress:
-                rgb, edges, heat, coords, boundary = (v.to(device) for v in batch)
+                rgb, edges, quality, heat, coords, boundary = (v.to(device) for v in batch)
                 objects += int(heat.eq(1).sum())
                 optimizer.zero_grad(set_to_none=True)
-                metrics = losses(model(rgb, edges), (heat, coords, boundary))
+                outputs = model(rgb, edges, quality)
+                depth_sum += outputs[-1][:, 1].detach().sum().item()
+                metrics = losses(outputs, (heat, coords, boundary), quality)
                 if not torch.isfinite(metrics["total"]):
                     raise RuntimeError("训练损失不是有限值，请检查数据和学习率")
                 metrics["total"].backward()
@@ -75,12 +81,14 @@ def train(args):
                 writer.writeheader()
             writer.writerow({"epoch": epoch, **row})
             log.flush()
-            print(f"Epoch {epoch}/{args.epochs} | " + " ".join(f"{k}={v:.4f}" for k, v in row.items()), flush=True)
+            depth_mean = depth_sum / len(data)
+            print(f"Epoch {epoch}/{args.epochs} | RGB={1-depth_mean:.3f} Depth={depth_mean:.3f} | " + " ".join(f"{k}={v:.4f}" for k, v in row.items()), flush=True)
             torch.save(dict(weights=model.state_dict(), names=names, size=args.size,
-                            depth_offset_px=offset, epoch=epoch), output / "last.pt")
+                            depth_offset_px=offset, fusion=asdict(fusion), epoch=epoch), output / "last.pt")
     plot_history(history, output / "loss.png")
+    data.augment = False
     sample = data[0]
-    export_model(model.cpu().eval(), sample[:2], names, offset, output / "model.onnx")
+    export_model(model.cpu().eval(), sample[:3], names, offset, output / "model.onnx")
 
 
 def parse_args():

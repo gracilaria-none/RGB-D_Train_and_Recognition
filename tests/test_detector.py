@@ -34,21 +34,23 @@ class DetectorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             generate(root, 2)
-            names, samples, offset = load_dataset(root / "dataset.json")
+            names, samples, offset, fusion = load_dataset(root / "dataset.json")
             data = FeatureLoader(samples, 2, 64, offset, "yolo")
             sample = data[0]
             tensors = [torch.from_numpy(x[None]) for x in sample]
-            model = Detector(2)
-            outputs = model(*tensors[:2])
-            result = losses(outputs, tensors[2:])
+            model = Detector(2, fusion)
+            outputs = model(*tensors[:3])
+            result = losses(outputs, tensors[3:], tensors[2])
             self.assertTrue(all(torch.isfinite(v) for v in result.values()))
             result["total"].backward()
             for branch in (model.depth, model.rgb):
                 self.assertGreater(float(branch[0][0].weight.grad.abs().sum()), 0)
+            self.assertGreater(float(model.attention.gate[-1].weight.grad.abs().sum()), 0)
             model.eval()
             path = root / "demo.onnx"
-            export_model(model, sample[:2], names, offset, path)
+            export_model(model, sample[:3], names, offset, path)
             predictor = Predictor(path)
             self.assertEqual(predictor.offset, (6, -3))
             self.assertEqual(predictor.names, names)
             self.assertEqual(predictor.size, 64)
+            self.assertEqual(predictor.fusion, fusion)

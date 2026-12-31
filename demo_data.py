@@ -1,13 +1,16 @@
 """Generate deterministic paired images with a known depth displacement."""
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from rgbd_fusion.fusion import Fusion
 
-def generate(root, count=64):
+
+def generate(root, count=64, seed=11):
     if root.exists() and any(root.iterdir()):
         raise FileExistsError(f"请使用空目录，避免覆盖已有数据: {root}")
     for folder in ("rgb-pic", "depth-pic", "labels", "example"):
@@ -15,9 +18,10 @@ def generate(root, count=64):
     config = {k: k for k in ("labels", "rgb-pic", "depth-pic", "label.txt")}
     dx, dy = 6, -3
     config["depth_offset_px"] = [dx, dy]
+    config.update(asdict(Fusion()))
     (root / "dataset.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     (root / "label.txt").write_text("红方块\n蓝圆形\n", encoding="utf-8")
-    rng = np.random.default_rng(11)
+    rng = np.random.default_rng(seed)
     width, height = 256, 192
     for i in range(count+1):
         rgb = rng.integers(28, 48, size=(height, width, 3), dtype=np.uint8)

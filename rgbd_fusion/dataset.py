@@ -7,13 +7,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .fusion import Fusion
+
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 
 @dataclass(frozen=True)
 class Sample:
     rgb: Path
-    depth: Path
+    depth: Path | None
     annotation: Path
 
 
@@ -31,10 +33,16 @@ def load_dataset(config):
     path = Path(config).resolve()
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     paths = {}
+    if not isinstance(config, dict):
+        raise ValueError("配置必须为 JSON 对象")
     for key in ("labels", "rgb-pic", "depth-pic", "label.txt"):
-        if not isinstance(config, dict) or not isinstance(config.get(key), str) or not config[key].strip():
+        if key == "depth-pic" and config.get(key) in (None, ""):
+            continue
+        if not isinstance(config.get(key), str) or not config[key].strip():
             raise ValueError(f"{path} 缺少路径 {key}")
         item = (path.parent / Path(config[key]).expanduser()).resolve()
+        if key == "depth-pic" and not item.exists():
+            continue
         if not (item.is_file() if key == "label.txt" else item.is_dir()):
             raise FileNotFoundError(f"{key}: {item}")
         paths[key] = item
@@ -42,28 +50,30 @@ def load_dataset(config):
     if not names or not all(names) or len(set(names)) != len(names):
         raise ValueError(f"{paths['label.txt']} 类别名不能为空或重复")
     rgb = _index(paths["rgb-pic"], EXTENSIONS)
-    depth = _index(paths["depth-pic"], EXTENSIONS)
+    depth = _index(paths["depth-pic"], EXTENSIONS) if "depth-pic" in paths else {}
     samples = []
     for stem, label in _index(paths["labels"], {".txt"}).items():
-        if stem not in rgb or stem not in depth:
-            raise FileNotFoundError(f"{label} 缺少同名 {'RGB' if stem not in rgb else 'depth'} 图像")
-        samples.append(Sample(rgb[stem], depth[stem], label))
+        if stem not in rgb:
+            raise FileNotFoundError(f"{label} 缺少同名 RGB 图像")
+        samples.append(Sample(rgb[stem], depth.get(stem), label))
     if not samples:
         raise ValueError(f"{paths['labels']} 中没有标注文件")
-    return names, samples, parse_offset(config.get("depth_offset_px", [0, 0]))
+    return names, samples, parse_offset(config.get("depth_offset_px", [0, 0])), Fusion.from_config(config)
 
 
-def read_pair(rgb_path, depth_path):
+def read_pair(rgb_path, depth_path=None):
     rgb = cv2.imread(str(rgb_path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
-    depth = cv2.imread(str(depth_path), cv2.IMREAD_UNCHANGED)
-    if rgb is None or depth is None:
-        raise ValueError(f"无法读取图像: {rgb_path}, {depth_path}")
-    if depth.shape[:2] != rgb.shape[:2]:
-        raise ValueError(f"RGB 与深度图尺寸不一致: {rgb_path}, {depth_path}")
-    if depth.ndim == 3 and depth.shape[2] == 4:
+    if rgb is None:
+        raise ValueError(f"无法读取 RGB 图像: {rgb_path}")
+    depth = None
+    if depth_path is not None and Path(depth_path).is_file():
+        try:
+            depth = cv2.imread(str(depth_path), cv2.IMREAD_UNCHANGED)
+        except cv2.error:
+            # A corrupt depth file must not prevent RGB detection.
+            depth = None
+    if depth is not None and depth.ndim == 3 and depth.shape[2] == 4:
         depth = depth[:, :, :3]
-    if depth.dtype not in (np.uint8, np.uint16) or (depth.ndim == 3 and depth.shape[2] != 3):
-        raise ValueError(f"深度图需为 8/16 位单通道或三通道图像: {depth_path}")
     return cv2.cvtColor(rgb, cv2.COLOR_BGR2RGB), depth
 
 

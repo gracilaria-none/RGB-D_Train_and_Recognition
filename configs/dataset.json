@@ -3,5 +3,11 @@
   "rgb-pic": "../data/rgb-pic",
   "depth-pic": "../data/depth-pic",
   "label.txt": "../data/label.txt",
-  "depth_offset_px": [0, 0]
+  "depth_offset_px": [
+    0,
+    0
+  ],
+  "rgb_weight": 0.6,
+  "depth_weight": 0.4,
+  "dynamic_weights": true
 }
