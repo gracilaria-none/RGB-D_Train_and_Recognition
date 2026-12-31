@@ -2,7 +2,7 @@
 
 本分支 `rgbd_fusion` 提供训练程序、ONNX 导出和多目标识别。输入一对同步的 RGB 图和深度图，得到每个目标的类别、置信度和 RGB 原图上的边界框。使用自己的类别前，需要先用对应数据训练。
 
-[分支目录](https://github.com/gracilaria-none/PRG-D_Train_and_Recognition/tree/main) · [数据配置](configs/dataset.json) · [训练入口](train.py) · [识别入口](predict.py)
+[分支目录](https://github.com/gracilaria-none/RGB-D_Train_and_Recognition/tree/main) · [数据配置](configs/dataset.json) · [训练入口](train.py) · [识别入口](predict.py)
 
 ## 1. 安装
 
