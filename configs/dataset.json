@@ -1,0 +1,7 @@
+{
+  "labels": "../data/labels",
+  "rgb-pic": "../data/rgb-pic",
+  "depth-pic": "../data/depth-pic",
+  "label.txt": "../data/label.txt",
+  "depth_offset_px": [0, 0]
+}

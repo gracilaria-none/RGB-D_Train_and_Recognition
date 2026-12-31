@@ -1,0 +1,5 @@
+-r requirements-infer.txt
+torch>=2.6,<2.10
+onnx>=1.16,<2
+matplotlib>=3.8,<4
+tqdm>=4.66,<5

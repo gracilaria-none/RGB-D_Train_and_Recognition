@@ -1,0 +1,59 @@
+"""ONNX Runtime inference, without importing PyTorch or training code."""
+import json
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+from .dataset import parse_offset
+from .features import prepare
+
+
+def decode(heat, boxes, names, width, height, threshold, iou):
+    results = []
+    rows, cols = heat.shape[-2:]
+    boxes = boxes.reshape(len(names), 4, rows, cols)
+    for label, logits in enumerate(heat):
+        scores = 1 / (1 + np.exp(-np.clip(logits, -60, 60)))
+        peaks = scores == cv2.dilate(scores, np.ones((3, 3), np.uint8))
+        ys, xs = np.where(peaks & (scores >= threshold))
+        candidates = []
+        confidences = []
+        for index in np.argsort(-scores[ys, xs])[:500]:
+            x, y = xs[index], ys[index]
+            dx, dy, log_w, log_h = boxes[label, :, y, x]
+            cx, cy = (x + dx) * width / cols, (y + dy) * height / rows
+            w, h = np.exp(np.clip([log_w, log_h], -6, 8)) * [width/cols, height/rows]
+            left, top = max(0., cx - w/2), max(0., cy - h/2)
+            right, bottom = min(width, cx + w/2), min(height, cy + h/2)
+            if right > left and bottom > top:
+                candidates.append([float(left), float(top), float(right-left), float(bottom-top)])
+                confidences.append(float(scores[y, x]))
+        if candidates:
+            kept = cv2.dnn.NMSBoxes(candidates, confidences, 0., iou)
+            for idx in np.asarray(kept).flatten():
+                x, y, w, h = candidates[idx]
+                results.append(dict(class_id=label, name=names[label], confidence=confidences[idx],
+                                    xyxy=[round(v, 2) for v in (x, y, x+w, y+h)]))
+    return sorted(results, key=lambda obj: -obj["confidence"])
+
+
+class Predictor:
+    """Load once, then call with RGB uint8 and raw depth arrays for each frame."""
+    def __init__(self, model):
+        self.session = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"])
+        meta = self.session.get_modelmeta().custom_metadata_map
+        if meta.get("preprocessing") != "rgbd_fusion_v1":
+            raise ValueError("需要本项目导出的 RGB-D ONNX 模型")
+        self.names = json.loads(meta["classes"])
+        self.offset = parse_offset(json.loads(meta["depth_offset_px"]))
+        self.size = self.session.get_inputs()[0].shape[-1]
+
+    def __call__(self, rgb, depth, threshold=0.3, iou=0.45):
+        if not (0 <= threshold <= 1 and 0 <= iou <= 1):
+            raise ValueError("置信度和 IoU 阈值必须在 [0, 1] 内")
+        if rgb.shape[:2] != depth.shape[:2]:
+            raise ValueError("RGB 与深度图尺寸不一致")
+        color, edge = prepare(rgb, depth, self.size, self.offset)
+        heat, boxes = self.session.run(["heat", "boxes"], {"rgb": color[None], "edges": edge[None]})
+        return decode(heat[0], boxes[0], self.names, rgb.shape[1], rgb.shape[0], threshold, iou)
