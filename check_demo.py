@@ -33,9 +33,9 @@ def overlap(a, b):
 
 
 def evaluate(predict, root):
-    names, samples, _, _ = load_dataset(root / "dataset.json")
+    names, samples, _, _, _ = load_dataset(root / "dataset.json")
     if predict.names != names:
-        raise ValueError("请使用演示数据训练的 v2 模型")
+        raise ValueError("请使用演示数据训练的 v3 模型")
     rng = np.random.default_rng(91)
     stats = {}
     for sample in samples:

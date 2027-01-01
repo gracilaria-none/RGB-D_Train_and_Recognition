@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from rgbd_fusion.fusion import Fusion
+from rgbd_fusion.scales import Heads
 
 
 def generate(root, count=64, seed=11):
@@ -19,6 +20,7 @@ def generate(root, count=64, seed=11):
     dx, dy = 6, -3
     config["depth_offset_px"] = [dx, dy]
     config.update(asdict(Fusion()))
+    config["detection_heads"] = asdict(Heads())
     (root / "dataset.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     (root / "label.txt").write_text("红方块\n蓝圆形\n", encoding="utf-8")
     rng = np.random.default_rng(seed)
@@ -29,11 +31,13 @@ def generate(root, count=64, seed=11):
         lines = []
         for side in (0, 1):
             category = (i+side) % 2
-            x = int(rng.integers(38, 90)) + side*128
-            y = int(rng.integers(42, 150))
-            r = int(rng.integers(18, 32))
+            # Vary size independently of class. Exercise all three pyramid levels.
+            lo, hi = [(10, 14), (19, 28), (34, 44)][(i + side) % 3]
+            r = int(rng.integers(lo, hi))
+            x = int(rng.integers(r+8, 128-r-8)) + side*128
+            y = int(rng.integers(r+8, height-r-8))
             if i == count:
-                x, y, r = [(60, 65, 25), (181, 125, 28)][side]
+                x, y, r = [(60, 65, 12), (181, 125, 38)][side]
             if category == 0:
                 cv2.rectangle(rgb, (x-r, y-r), (x+r, y+r), (45, 65, 222), -1)
                 cv2.rectangle(depth, (x+dx-r, y+dy-r), (x+dx+r, y+dy+r), 1030, -1)

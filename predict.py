@@ -47,6 +47,7 @@ def main():
     results, info = Predictor(args.model)(rgb, depth, args.threshold, args.iou, return_info=True)
     args.output.mkdir(exist_ok=True, parents=True)
     (args.output / "fusion.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    print(f"检测头 {', '.join(info['detection_heads'])} | 原始深度 {info['raw_depth_used']}", file=sys.stderr)
     print(f"深度质量 {info['depth_quality']:.3f} | RGB {info['rgb_weight']:.1%} | "
           f"Depth {info['depth_weight']:.1%}", file=sys.stderr)
     text = json.dumps(results, ensure_ascii=False, indent=2)

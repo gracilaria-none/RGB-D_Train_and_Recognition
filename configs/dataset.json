@@ -9,5 +9,10 @@
   ],
   "rgb_weight": 0.6,
   "depth_weight": 0.4,
-  "dynamic_weights": true
+  "dynamic_weights": true,
+  "detection_heads": {
+    "small": true,
+    "medium": true,
+    "large": false
+  }
 }

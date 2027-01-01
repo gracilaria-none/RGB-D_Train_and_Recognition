@@ -25,7 +25,7 @@ class FusionTests(unittest.TestCase):
         cls.root = Path(directory.name)
         generate(cls.root, 2)
         cls.rgb, cls.depth = read_pair(cls.root / "example/rgb.png", cls.root / "example/depth.png")
-        cls.names, cls.samples, cls.offset, _ = load_dataset(cls.root / "dataset.json")
+        cls.names, cls.samples, cls.offset, _, _ = load_dataset(cls.root / "dataset.json")
         cls.sample = prepare(cls.rgb, cls.depth, 64, cls.offset)
 
     def predictor(self, cfg):
@@ -69,23 +69,23 @@ class FusionTests(unittest.TestCase):
         del config["depth-pic"]
         path = self.root / "rgb_only.json"
         path.write_text(json.dumps(config))
-        names, samples, offset, fusion = load_dataset(path)
-        data = FeatureLoader(samples, len(names), 64, offset, "yolo", augment=True)
-        rgb, edge, quality, *targets = [torch.from_numpy(x[None]) for x in data[0]]
+        names, samples, offset, fusion, heads = load_dataset(path)
+        data = FeatureLoader(samples, len(names), 64, offset, "yolo", heads, augment=True)
+        rgb, edge, raw, quality, *targets = [torch.from_numpy(x[None]) for x in data[0]]
         self.assertEqual(quality.item(), 0)
         model = Detector(len(names), fusion)
-        out = model(rgb, edge, quality)
+        out = model(rgb, edge, raw, quality)
         metrics = losses(out, targets, quality)
         self.assertEqual(metrics["contour"].item(), 0)
         metrics["total"].backward()
         self.assertGreater(model.rgb[0][0].weight.grad.abs().sum().item(), 0)
 
     def test_no_depth_leak(self):
-        rgb, edges, _ = [torch.from_numpy(x[None]) for x in self.sample]
+        rgb, edges, raw, _ = [torch.from_numpy(x[None]) for x in self.sample]
         for cfg in (Fusion(), Fusion(0, 1, False)):
             model = Detector(2, cfg).eval()
             quality = torch.zeros((1, 1))
-            reference = model(rgb, torch.zeros_like(edges), quality)
-            noisy = model(rgb, torch.rand_like(edges), quality)
-            for idx in (0, 1, 3):
+            reference = model(rgb, torch.zeros_like(edges), torch.zeros_like(raw), quality)
+            noisy = model(rgb, torch.rand_like(edges), torch.rand_like(raw), quality)
+            for idx in (*range(len(reference)-2), -1):
                 torch.testing.assert_close(reference[idx], noisy[idx], rtol=0, atol=0)

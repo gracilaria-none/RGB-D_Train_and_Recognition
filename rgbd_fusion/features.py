@@ -26,8 +26,7 @@ def align_depth(depth, offset):
     return moved, support >= 0.999
 
 
-def measure_depth(depth, offset):
-    aligned, valid = align_depth(depth, offset)
+def measure_depth(aligned, valid, dtype):
     # Maximum channel difference preserves transitions between equal-luminance hues.
     jump = np.zeros(valid.shape, np.float32)
     for axis in (0, 1):
@@ -42,7 +41,7 @@ def measure_depth(depth, offset):
         np.maximum(jump[b], diff, out=jump[b])
     # Score both missing measurements and unusually dense discontinuities.
     # Measure clutter before adaptive thresholding: noise can raise its own threshold.
-    floor = 20 if depth.dtype == np.uint16 else 12
+    floor = 20 if dtype == np.uint16 else 12
     coverage = float(valid.mean())
     if coverage < 0.10:
         return np.zeros_like(jump), 0.0
@@ -57,18 +56,27 @@ def measure_depth(depth, offset):
 
 
 def depth_edges(depth, offset):
-    return measure_depth(depth, offset)[0]
+    return measure_depth(*align_depth(depth, offset), depth.dtype)[0]
 
 
 def prepare(rgb, depth, size, offset):
-    """Return RGB, contour and a scalar quality input for each frame."""
+    """Return RGB, edges, two-channel depth (value, support), and frame quality."""
     color = cv2.resize(rgb, (size, size), interpolation=cv2.INTER_LINEAR)
     color = np.ascontiguousarray(color.transpose(2, 0, 1), np.float32) / 255
     edge = np.zeros((1, size, size), np.float32)
+    raw = np.zeros((2, size, size), np.float32)
     quality = 0.0
     if (isinstance(depth, np.ndarray) and depth.shape[:2] == rgb.shape[:2]
             and (depth.ndim == 2 or (depth.ndim == 3 and depth.shape[2] == 3))
             and depth.dtype in (np.uint8, np.uint16)):
-        edges, quality = measure_depth(depth, offset)
+        aligned, valid = align_depth(depth, offset)
+        edges, quality = measure_depth(aligned, valid, depth.dtype)
         edge[0] = cv2.resize(edges, (size, size), interpolation=cv2.INTER_AREA) > 0
-    return color, edge, np.array([quality], np.float32)
+        if quality > 0 and depth.ndim == 2:
+            # Preserve absolute range between frames. Do not blend invalid holes into depth.
+            scale = 10000.0 if depth.dtype == np.uint16 else 255.0
+            support = cv2.resize(valid.astype(np.float32), (size, size), interpolation=cv2.INTER_AREA)
+            values = cv2.resize(aligned * valid, (size, size), interpolation=cv2.INTER_AREA)
+            np.divide(values, scale * support, out=raw[0], where=support > 0)
+            raw[1] = support
+    return color, edge, raw, np.array([quality], np.float32)

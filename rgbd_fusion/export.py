@@ -7,31 +7,32 @@ import onnx
 import onnxruntime as ort
 import torch
 
-from .feature_loader import STRIDE
+from .scales import STRIDES
 
 
 @torch.no_grad()
 def export_model(model, sample, names, offset, path):
     inputs = tuple(torch.from_numpy(x[None]) for x in sample)
-    keys = ["rgb", "edges", "quality"]
+    keys = ["rgb", "edges", "raw_depth", "quality"]
     temp = path.with_suffix(".tmp.onnx")
     torch.onnx.export(model, inputs, str(temp), opset_version=17, dynamo=False,
-                      input_names=keys, output_names=["heat", "boxes", "contour", "weights"])
+                      input_names=keys, output_names=model.scales.outputs + ["contour", "weights"])
     graph = onnx.load(temp)
     onnx.helper.set_model_props(graph, {
         "classes": json.dumps(names, ensure_ascii=False),
         "depth_offset_px": json.dumps(offset),
-        "stride": str(STRIDE),
-        "preprocessing": "rgbd_fusion_v2",
+        "detection_heads": json.dumps(asdict(model.scales)),
+        "strides": json.dumps({k: STRIDES[k] for k in model.scales.enabled}),
+        "preprocessing": "rgbd_fusion_v3",
         "fusion": json.dumps(asdict(model.attention.config)),
     })
     onnx.checker.check_model(graph)
     onnx.save(graph, temp)
     session = ort.InferenceSession(str(temp), providers=["CPUExecutionProvider"])
     error = 0.0
-    rgb, edges, quality = inputs
+    rgb, edges, raw, quality = inputs
     # Check both real input and forced fallback even if training data has no missing frames.
-    for case in (inputs, (rgb, torch.zeros_like(edges), torch.zeros_like(quality))):
+    for case in (inputs, (rgb, torch.zeros_like(edges), torch.zeros_like(raw), torch.zeros_like(quality))):
         expected = [x.numpy() for x in model(*case)]
         actual = session.run(None, {key: x.numpy() for key, x in zip(keys, case, strict=True)})
         for a, b in zip(actual, expected, strict=True):

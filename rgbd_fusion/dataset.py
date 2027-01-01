@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from .fusion import Fusion
+from .scales import Heads
 
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
@@ -58,7 +59,8 @@ def load_dataset(config):
         samples.append(Sample(rgb[stem], depth.get(stem), label))
     if not samples:
         raise ValueError(f"{paths['labels']} 中没有标注文件")
-    return names, samples, parse_offset(config.get("depth_offset_px", [0, 0])), Fusion.from_config(config)
+    offset = parse_offset(config.get("depth_offset_px", [0, 0]))
+    return names, samples, offset, Fusion.from_config(config), Heads.from_config(config)
 
 
 def read_pair(rgb_path, depth_path=None):
